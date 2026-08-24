@@ -1,0 +1,12 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+.swiftpm/
+*.moved-aside
+*~.nib
+*.hmap
+*.ipa
+timeline.xctimeline
+playground.xcworkspace
