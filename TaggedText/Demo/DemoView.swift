@@ -11,6 +11,12 @@ struct DemoView: View {
             provider: catalog,
             emptySuggestionsText: "Sin coincidencias"
         )
+        .padding(12)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(.separator.opacity(0.6), lineWidth: 1)
+        }
         .padding(16)
         .frame(minWidth: 420, minHeight: 200)
     }

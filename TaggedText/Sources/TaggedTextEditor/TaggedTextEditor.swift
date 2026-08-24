@@ -3,58 +3,90 @@ import SwiftUI
 
 /// Drop-in SwiftUI editor for free text plus inline tokens.
 ///
-/// The editor owns typing, chips, and popover placement. The host owns data
-/// (`TokenProviding`) and can replace both popover UIs with SwiftUI views.
-public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NSViewRepresentable {
-    @Binding var document: TaggedTextDocument
-    var kinds: [TokenKind]
-    var provider: any TokenProviding
-    var emptySuggestionsText: String
-    var suggestionPopoverSize: CGSize
-    var detailPopoverSize: CGSize
-    var suggestionContent: (TokenSuggestionContext) -> SuggestionContent
-    var detailContent: (TextToken) -> DetailContent
+/// Reads `isEnabled`, `isFocused`, and `controlSize` from the environment the
+/// same way `TextField` does. AppKit types stay internal to the representable.
+public struct TaggedTextEditor<Provider: TokenProviding>: View {
+    @Binding private var document: TaggedTextDocument
+    private var kinds: [TokenKind]
+    private var provider: Provider
+    private var emptySuggestionsText: String
+    private var suggestionContent: (TokenSuggestionContext) -> AnyView
+    private var detailContent: (TextToken) -> AnyView
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// Default suggestion and detail popovers.
+    public init(
+        document: Binding<TaggedTextDocument>,
+        kinds: [TokenKind],
+        provider: Provider,
+        emptySuggestionsText: String = String(localized: "No Matches")
+    ) {
+        self.init(
+            document: document,
+            kinds: kinds,
+            provider: provider,
+            emptySuggestionsText: emptySuggestionsText,
+            suggestions: { TokenSuggestionListView(context: $0) },
+            detail: { TokenDetailView(token: $0) }
+        )
+    }
 
     public init(
         document: Binding<TaggedTextDocument>,
         kinds: [TokenKind],
-        provider: any TokenProviding,
-        emptySuggestionsText: String = "No matches",
-        suggestionPopoverSize: CGSize = CGSize(width: 260, height: 220),
-        detailPopoverSize: CGSize = CGSize(width: 260, height: 140),
-        @ViewBuilder suggestions: @escaping (TokenSuggestionContext) -> SuggestionContent,
-        @ViewBuilder detail: @escaping (TextToken) -> DetailContent
+        provider: Provider,
+        emptySuggestionsText: String = String(localized: "No Matches"),
+        @ViewBuilder suggestions: @escaping (TokenSuggestionContext) -> some View,
+        @ViewBuilder detail: @escaping (TextToken) -> some View
     ) {
         self._document = document
         self.kinds = kinds
         self.provider = provider
         self.emptySuggestionsText = emptySuggestionsText
-        self.suggestionPopoverSize = suggestionPopoverSize
-        self.detailPopoverSize = detailPopoverSize
-        self.suggestionContent = suggestions
-        self.detailContent = detail
+        self.suggestionContent = { AnyView(suggestions($0)) }
+        self.detailContent = { AnyView(detail($0)) }
     }
 
-    public func makeCoordinator() -> Coordinator {
+    public var body: some View {
+        Representable(
+            document: $document,
+            kinds: kinds,
+            provider: provider,
+            emptySuggestionsText: emptySuggestionsText,
+            suggestionContent: suggestionContent,
+            detailContent: detailContent
+        )
+        .focusable(isEnabled)
+    }
+}
+
+private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
+    @Binding var document: TaggedTextDocument
+    var kinds: [TokenKind]
+    var provider: Provider
+    var emptySuggestionsText: String
+    var suggestionContent: (TokenSuggestionContext) -> AnyView
+    var detailContent: (TextToken) -> AnyView
+
+    func makeCoordinator() -> Coordinator {
         Coordinator(
             document: $document,
             kinds: kinds,
             provider: provider,
             emptySuggestionsText: emptySuggestionsText,
-            suggestionPopoverSize: suggestionPopoverSize,
-            detailPopoverSize: detailPopoverSize,
             suggestionContent: suggestionContent,
             detailContent: detailContent
         )
     }
 
-    public func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = true
-        scrollView.backgroundColor = .textBackgroundColor
-        scrollView.borderType = .bezelBorder
-        scrollView.focusRingType = .exterior
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.focusRingType = .default
+        scrollView.autohidesScrollers = true
 
         let textView = TokenTextView.makeTextKit1View()
         textView.kinds = kinds
@@ -76,30 +108,30 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
         textView.autoresizingMask = NSView.AutoresizingMask.width
         textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
-        textView.replaceDocument(document)
+        applyEnvironment(context.environment, to: textView, coordinator: context.coordinator)
+        textView.replaceDocument(document, registerUndo: false)
 
         context.coordinator.textView = textView
         context.coordinator.renderedDocument = document
         context.coordinator.installSuggestions()
+        context.coordinator.observeScrolling(in: scrollView)
 
         scrollView.documentView = textView
         return scrollView
     }
 
-    public func updateNSView(_ nsView: NSScrollView, context: Context) {
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
         context.coordinator.document = $document
         context.coordinator.kinds = kinds
         context.coordinator.provider = provider
         context.coordinator.emptySuggestionsText = emptySuggestionsText
-        context.coordinator.suggestionPopoverSize = suggestionPopoverSize
-        context.coordinator.detailPopoverSize = detailPopoverSize
         context.coordinator.suggestionContent = suggestionContent
         context.coordinator.detailContent = detailContent
         context.coordinator.textView?.kinds = kinds
         context.coordinator.textView?.tokenProvider = provider
-        context.coordinator.refreshSuggestionRoot()
 
-        if let textView = nsView.documentView as? NSTextView {
+        if let textView = nsView.documentView as? TokenTextView {
+            applyEnvironment(context.environment, to: textView, coordinator: context.coordinator)
             textView.textContainer?.containerSize = NSSize(
                 width: nsView.contentSize.width,
                 height: .greatestFiniteMagnitude
@@ -108,46 +140,77 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
 
         if context.coordinator.renderedDocument != document,
            let textView = context.coordinator.textView {
-            textView.replaceDocument(document)
+            textView.replaceDocument(document, registerUndo: false)
             context.coordinator.renderedDocument = document
         }
     }
 
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        coordinator.tearDown()
+        nsView.documentView = nil
+    }
+
+    private func applyEnvironment(_ environment: EnvironmentValues, to textView: TokenTextView, coordinator: Coordinator) {
+        let enabled = environment.isEnabled
+        let focused = environment.isFocused
+        textView.tokenStyle = environment.taggedTextStyle
+        textView.applyMetrics(environment.controlSize)
+        textView.isEditable = enabled
+        textView.isSelectable = true
+
+        if !enabled {
+            coordinator.closeSuggestions()
+            coordinator.closeDetail()
+        }
+
+        guard let window = textView.window else {
+            coordinator.hadSwiftUIFocus = focused
+            return
+        }
+
+        if !enabled, window.firstResponder === textView {
+            window.makeFirstResponder(window)
+        } else if focused, enabled, window.firstResponder !== textView {
+            window.makeFirstResponder(textView)
+        } else if !focused, coordinator.hadSwiftUIFocus, window.firstResponder === textView {
+            window.makeFirstResponder(window)
+        }
+        coordinator.hadSwiftUIFocus = focused
+    }
+
     @MainActor
-    public final class Coordinator: NSObject, NSTextViewDelegate, SuggestionKeyHandling {
+    final class Coordinator: NSObject, NSTextViewDelegate, SuggestionKeyHandling {
         var document: Binding<TaggedTextDocument>
         var kinds: [TokenKind]
         var provider: any TokenProviding
         var emptySuggestionsText: String
-        var suggestionPopoverSize: CGSize
-        var detailPopoverSize: CGSize
-        var suggestionContent: (TokenSuggestionContext) -> SuggestionContent
-        var detailContent: (TextToken) -> DetailContent
+        var suggestionContent: (TokenSuggestionContext) -> AnyView
+        var detailContent: (TextToken) -> AnyView
         var renderedDocument = TaggedTextDocument()
+        var hadSwiftUIFocus = false
 
         weak var textView: TokenTextView?
         let suggestionState = TokenSuggestionState()
         let suggestionPopover = NSPopover()
         let detailPopover = NSPopover()
-        private var suggestionsController: NSHostingController<SuggestionPopoverRoot<SuggestionContent>>?
+        private var suggestionsController: NSHostingController<SuggestionPopoverRoot<AnyView>>?
+        private var detailController: NSHostingController<AnyView>?
         private var currentDraft: TokenDraft?
+        private var suggestionTask: Task<Void, Never>?
+        private var boundsObserver: NSObjectProtocol?
 
         init(
             document: Binding<TaggedTextDocument>,
             kinds: [TokenKind],
             provider: any TokenProviding,
             emptySuggestionsText: String,
-            suggestionPopoverSize: CGSize,
-            detailPopoverSize: CGSize,
-            suggestionContent: @escaping (TokenSuggestionContext) -> SuggestionContent,
-            detailContent: @escaping (TextToken) -> DetailContent
+            suggestionContent: @escaping (TokenSuggestionContext) -> AnyView,
+            detailContent: @escaping (TextToken) -> AnyView
         ) {
             self.document = document
             self.kinds = kinds
             self.provider = provider
             self.emptySuggestionsText = emptySuggestionsText
-            self.suggestionPopoverSize = suggestionPopoverSize
-            self.detailPopoverSize = detailPopoverSize
             self.suggestionContent = suggestionContent
             self.detailContent = detailContent
         }
@@ -158,22 +221,47 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
             }
 
             let controller = NSHostingController(rootView: makeSuggestionRoot())
+            controller.sizingOptions = .preferredContentSize
             suggestionsController = controller
             suggestionPopover.contentViewController = controller
             suggestionPopover.behavior = .transient
             suggestionPopover.animates = false
-            suggestionPopover.contentSize = suggestionPopoverSize
 
+            let detail = NSHostingController(rootView: AnyView(EmptyView()))
+            detail.sizingOptions = .preferredContentSize
+            detailController = detail
+            detailPopover.contentViewController = detail
             detailPopover.behavior = .transient
             detailPopover.animates = true
         }
 
-        func refreshSuggestionRoot() {
-            suggestionsController?.rootView = makeSuggestionRoot()
-            suggestionPopover.contentSize = suggestionPopoverSize
+        func observeScrolling(in scrollView: NSScrollView) {
+            let clip = scrollView.contentView
+            clip.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clip,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.reanchorPopovers()
+                }
+            }
         }
 
-        private func makeSuggestionRoot() -> SuggestionPopoverRoot<SuggestionContent> {
+        func tearDown() {
+            suggestionTask?.cancel()
+            closeSuggestions()
+            closeDetail()
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+            }
+            textView?.undoManager?.removeAllActions()
+            textView?.delegate = nil
+            textView = nil
+        }
+
+        private func makeSuggestionRoot() -> SuggestionPopoverRoot<AnyView> {
             SuggestionPopoverRoot(
                 state: suggestionState,
                 emptyText: emptySuggestionsText,
@@ -183,24 +271,30 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
 
         func handleDraft(_ draft: TokenDraft?, in textView: TokenTextView) {
             currentDraft = draft
-            publishDocument(from: textView)
-
+            suggestionTask?.cancel()
+            guard textView.isEditable, !textView.hasMarkedText() else {
+                closeSuggestions()
+                return
+            }
             guard let draft else {
                 closeSuggestions()
                 return
             }
 
-            suggestionState.update(
-                kind: draft.kind,
-                query: draft.query,
-                matches: provider.suggestions(kind: draft.kind, query: draft.query)
-            )
-
-            guard let rect = textView.rectInView(forCharacterRange: draft.range) else { return }
-            suggestionPopover.showAbove(rect, of: textView)
+            suggestionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard let self, !Task.isCancelled else { return }
+                guard self.currentDraft?.query == draft.query, self.currentDraft?.kind == draft.kind else { return }
+                let matches = self.provider.suggestions(kind: draft.kind, query: draft.query)
+                self.suggestionState.update(kind: draft.kind, query: draft.query, matches: matches)
+                self.suggestionsController?.rootView = self.makeSuggestionRoot()
+                guard let rect = textView.rectInView(forCharacterRange: draft.range) else { return }
+                self.suggestionPopover.showAbove(rect, of: textView)
+            }
         }
 
         func publishDocument(from textView: TokenTextView) {
+            guard !textView.isApplyingProgrammaticChange else { return }
             let next = textView.makeDocument()
             renderedDocument = next
             if document.wrappedValue != next {
@@ -209,15 +303,29 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
         }
 
         func closeSuggestions() {
+            suggestionTask?.cancel()
             if suggestionPopover.isShown {
                 suggestionPopover.performClose(nil)
             }
         }
 
+        func closeDetail() {
+            if detailPopover.isShown {
+                detailPopover.performClose(nil)
+            }
+        }
+
         func showDetail(for token: TextToken, relativeTo rect: NSRect, of view: NSView) {
             closeSuggestions()
-            detailPopover.contentViewController = NSHostingController(rootView: detailContent(token))
-            detailPopover.contentSize = detailPopoverSize
+            let root = detailContent(token)
+            if let detailController {
+                detailController.rootView = root
+            } else {
+                let controller = NSHostingController(rootView: root)
+                controller.sizingOptions = .preferredContentSize
+                detailController = controller
+                detailPopover.contentViewController = controller
+            }
             detailPopover.showAbove(rect, of: view)
         }
 
@@ -234,6 +342,9 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
 
         func handleSuggestionKey(_ event: NSEvent) -> Bool {
             guard suggestionPopover.isShown else { return false }
+            if event.charactersIgnoringModifiers == "\t" {
+                return suggestionState.selectHighlighted()
+            }
             switch event.specialKey {
             case .upArrow:
                 suggestionState.moveHighlight(-1)
@@ -252,73 +363,22 @@ public struct TaggedTextEditor<SuggestionContent: View, DetailContent: View>: NS
                 return false
             }
         }
-    }
-}
 
-public extension TaggedTextEditor where SuggestionContent == TokenSuggestionListView, DetailContent == TokenDetailView {
-    init(
-        document: Binding<TaggedTextDocument>,
-        kinds: [TokenKind],
-        provider: any TokenProviding,
-        emptySuggestionsText: String = "No matches",
-        suggestionPopoverSize: CGSize = CGSize(width: 260, height: 220),
-        detailPopoverSize: CGSize = CGSize(width: 260, height: 140)
-    ) {
-        self.init(
-            document: document,
-            kinds: kinds,
-            provider: provider,
-            emptySuggestionsText: emptySuggestionsText,
-            suggestionPopoverSize: suggestionPopoverSize,
-            detailPopoverSize: detailPopoverSize,
-            suggestions: { TokenSuggestionListView(context: $0) },
-            detail: { TokenDetailView(token: $0) }
-        )
-    }
-}
+        func textDidChange(_ notification: Notification) {
+            guard let textView else { return }
+            publishDocument(from: textView)
+        }
 
-public extension TaggedTextEditor where SuggestionContent == TokenSuggestionListView {
-    init(
-        document: Binding<TaggedTextDocument>,
-        kinds: [TokenKind],
-        provider: any TokenProviding,
-        emptySuggestionsText: String = "No matches",
-        suggestionPopoverSize: CGSize = CGSize(width: 260, height: 220),
-        detailPopoverSize: CGSize = CGSize(width: 260, height: 140),
-        @ViewBuilder detail: @escaping (TextToken) -> DetailContent
-    ) {
-        self.init(
-            document: document,
-            kinds: kinds,
-            provider: provider,
-            emptySuggestionsText: emptySuggestionsText,
-            suggestionPopoverSize: suggestionPopoverSize,
-            detailPopoverSize: detailPopoverSize,
-            suggestions: { TokenSuggestionListView(context: $0) },
-            detail: detail
-        )
-    }
-}
+        func textViewDidChangeSelection(_ notification: Notification) {
+            reanchorPopovers()
+        }
 
-public extension TaggedTextEditor where DetailContent == TokenDetailView {
-    init(
-        document: Binding<TaggedTextDocument>,
-        kinds: [TokenKind],
-        provider: any TokenProviding,
-        emptySuggestionsText: String = "No matches",
-        suggestionPopoverSize: CGSize = CGSize(width: 260, height: 220),
-        detailPopoverSize: CGSize = CGSize(width: 260, height: 140),
-        @ViewBuilder suggestions: @escaping (TokenSuggestionContext) -> SuggestionContent
-    ) {
-        self.init(
-            document: document,
-            kinds: kinds,
-            provider: provider,
-            emptySuggestionsText: emptySuggestionsText,
-            suggestionPopoverSize: suggestionPopoverSize,
-            detailPopoverSize: detailPopoverSize,
-            suggestions: suggestions,
-            detail: { TokenDetailView(token: $0) }
-        )
+        private func reanchorPopovers() {
+            guard let textView else { return }
+            if suggestionPopover.isShown, let draft = currentDraft,
+               let rect = textView.rectInView(forCharacterRange: draft.range) {
+                suggestionPopover.showAbove(rect, of: textView)
+            }
+        }
     }
 }

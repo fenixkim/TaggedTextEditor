@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 protocol SuggestionKeyHandling: AnyObject {
@@ -11,10 +12,16 @@ final class TokenTextView: NSTextView {
     var onDraftChange: ((TokenDraft?) -> Void)?
     var onTokenClick: ((TextToken, NSRect, NSView) -> Void)?
     var exactMatch: ((TokenKind, String) -> TextToken?)?
+    var tokenStyle = TaggedTextStyle.automatic
+    private(set) var isApplyingProgrammaticChange = false
 
-    static var plainAttributes: [NSAttributedString.Key: Any] {
+    private var appliedControlSize: ControlSize?
+    private var mouseDownPoint: NSPoint?
+    private var mouseDidDrag = false
+
+    var plainAttributes: [NSAttributedString.Key: Any] {
         [
-            .font: NSFont.preferredFont(forTextStyle: .body),
+            .font: font ?? NSFont.preferredFont(forTextStyle: .body),
             .foregroundColor: NSColor.labelColor
         ]
     }
@@ -47,30 +54,73 @@ final class TokenTextView: NSTextView {
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         isAutomaticSpellingCorrectionEnabled = false
+        isAutomaticDataDetectionEnabled = false
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         font = NSFont.preferredFont(forTextStyle: .body)
         textColor = .labelColor
         insertionPointColor = .labelColor
-        backgroundColor = .textBackgroundColor
-        drawsBackground = true
+        backgroundColor = .clear
+        drawsBackground = false
         textContainerInset = NSSize(width: 10, height: 10)
-        typingAttributes = Self.plainAttributes
+        typingAttributes = plainAttributes
+        focusRingType = .default
+        setAccessibilityRole(.textArea)
+        setAccessibilityLabel(String(localized: "Text Editor"))
+    }
+
+    func applyMetrics(_ controlSize: ControlSize) {
+        guard appliedControlSize != controlSize else { return }
+        appliedControlSize = controlSize
+
+        let pointSize: CGFloat
+        let inset: CGFloat
+        switch controlSize {
+        case .mini:
+            pointSize = NSFont.systemFontSize(for: .mini)
+            inset = 6
+        case .small:
+            pointSize = NSFont.systemFontSize(for: .small)
+            inset = 8
+        case .large:
+            pointSize = NSFont.systemFontSize(for: .large)
+            inset = 12
+        default:
+            pointSize = NSFont.systemFontSize
+            inset = 10
+        }
+
+        font = NSFont.systemFont(ofSize: pointSize)
+        textContainerInset = NSSize(width: inset, height: inset)
+        typingAttributes = plainAttributes
+        reapplyPlainAttributesKeepingTokens()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     override func didChangeText() {
         super.didChangeText()
-        typingAttributes = Self.plainAttributes
+        typingAttributes = plainAttributes
+        guard !isApplyingProgrammaticChange else { return }
         onDraftChange?(currentDraft())
     }
 
     override func keyDown(with event: NSEvent) {
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
+
         if let coordinator = delegate as? any SuggestionKeyHandling, coordinator.handleSuggestionKey(event) {
             return
         }
 
-        if let draft = currentDraft(),
-           event.characters == " ",
+        if event.characters == " ",
+           let draft = currentDraft(),
            let token = exactMatch?(draft.kind, draft.query) {
             insertToken(token, replacing: draft.range)
             return
@@ -79,36 +129,72 @@ final class TokenTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        var range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        range = rangeCoveringAttachments(in: range)
+        super.insertText(insertString, replacementRange: range)
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        expandSelectionForBackwardDelete()
+        super.deleteBackward(sender)
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        expandSelectionForForwardDelete()
+        super.deleteForward(sender)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if let (token, rect) = token(at: point) {
-            onTokenClick?(token, rect, self)
-            return
-        }
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        mouseDidDrag = false
         super.mouseDown(with: event)
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        if let start = mouseDownPoint {
+            let point = convert(event.locationInWindow, from: nil)
+            if hypot(point.x - start.x, point.y - start.y) > 4 {
+                mouseDidDrag = true
+            }
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if !mouseDidDrag, event.clickCount == 1, let (token, rect) = token(at: point) {
+            onTokenClick?(token, rect, self)
+        }
+        mouseDownPoint = nil
+        mouseDidDrag = false
+        super.mouseUp(with: event)
+    }
+
     func currentDraft() -> TokenDraft? {
+        guard !hasMarkedText() else { return nil }
         let selected = selectedRange()
         guard selected.length == 0 else { return nil }
 
-        let nsString = string as NSString
-        let location = selected.location
-        guard location <= nsString.length else { return nil }
+        let full = string
+        let utf16 = full.utf16
+        guard selected.location <= utf16.count,
+              let caret = utf16.index(utf16.startIndex, offsetBy: selected.location, limitedBy: utf16.endIndex),
+              let caretIndex = String.Index(caret, within: full)
+        else { return nil }
 
-        var start = location
-        while start > 0 {
-            let character = nsString.character(at: start - 1)
-            if character == unichar(NSTextAttachment.character) { break }
-            if let scalar = UnicodeScalar(UInt32(character)), CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                break
-            }
-            start -= 1
+        var start = caretIndex
+        while start > full.startIndex {
+            let previous = full.index(before: start)
+            let character = full[previous]
+            if character == "\u{FFFC}" { break }
+            if character.isWhitespace || character.isNewline { break }
+            start = previous
         }
 
-        guard start < location else { return nil }
-        let range = NSRange(location: start, length: location - start)
-        let token = nsString.substring(with: range)
+        guard start < caretIndex else { return nil }
+        let token = String(full[start..<caretIndex])
+        let range = NSRange(start..<caretIndex, in: full)
         for kind in kinds where token.hasPrefix(kind.prefix) {
             return TokenDraft(kind: kind, query: String(token.dropFirst()), range: range)
         }
@@ -117,23 +203,97 @@ final class TokenTextView: NSTextView {
 
     func insertToken(_ token: TextToken, replacing range: NSRange) {
         let replacement = NSMutableAttributedString(attributedString: .token(token))
-        replacement.append(NSAttributedString(string: " ", attributes: Self.plainAttributes))
-
-        if shouldChangeText(in: range, replacementString: token.displayLabel) {
-            textStorage?.replaceCharacters(in: range, with: replacement)
-            didChangeText()
-            setSelectedRange(NSRange(location: range.location + 2, length: 0))
-        }
-        onDraftChange?(nil)
+        replacement.append(NSAttributedString(string: " ", attributes: plainAttributes))
+        _ = replaceContent(in: range, with: replacement, plain: token.displayLabel + " ")
     }
 
-    func replaceDocument(_ document: TaggedTextDocument) {
-        textStorage?.setAttributedString(TaggedTextCodec.attributedString(from: document))
-        typingAttributes = Self.plainAttributes
+    func replaceDocument(_ document: TaggedTextDocument, registerUndo: Bool) {
+        let attributed = TaggedTextCodec.attributedString(from: document, attributes: plainAttributes)
+        let selected = selectedRange()
+        isApplyingProgrammaticChange = true
+        defer { isApplyingProgrammaticChange = false }
+
+        if registerUndo {
+            let fullRange = NSRange(location: 0, length: textStorage?.length ?? 0)
+            guard shouldChangeText(in: fullRange, replacementString: document.plainText) else { return }
+            textStorage?.setAttributedString(attributed)
+            didChangeText()
+        } else {
+            undoManager?.disableUndoRegistration()
+            textStorage?.setAttributedString(attributed)
+            undoManager?.enableUndoRegistration()
+            typingAttributes = plainAttributes
+        }
+
+        let maxLength = attributed.length
+        let location = min(selected.location, maxLength)
+        let length = min(selected.length, max(0, maxLength - location))
+        setSelectedRange(NSRange(location: location, length: length))
     }
 
     func makeDocument() -> TaggedTextDocument {
         TaggedTextCodec.document(from: textStorage ?? NSTextStorage())
+    }
+
+    @discardableResult
+    func replaceContent(in range: NSRange, with attributed: NSAttributedString, plain: String) -> Bool {
+        let covering = rangeCoveringAttachments(in: range)
+        guard shouldChangeText(in: covering, replacementString: plain) else { return false }
+        textStorage?.replaceCharacters(in: covering, with: attributed)
+        didChangeText()
+        setSelectedRange(NSRange(location: covering.location + attributed.length, length: 0))
+        return true
+    }
+
+    func rangeCoveringAttachments(in range: NSRange) -> NSRange {
+        guard let storage = textStorage, storage.length > 0 else { return range }
+        let nsString = string as NSString
+        var start = max(0, min(range.location, storage.length))
+        var end = max(start, min(NSMaxRange(range), storage.length))
+
+        func attachmentRange(at index: Int) -> NSRange? {
+            guard index >= 0, index < storage.length else { return nil }
+            var effective = NSRange()
+            guard storage.attribute(.attachment, at: index, effectiveRange: &effective) != nil else { return nil }
+            return effective
+        }
+
+        if let attached = attachmentRange(at: start) {
+            start = attached.location
+        } else if start < nsString.length {
+            start = nsString.rangeOfComposedCharacterSequence(at: start).location
+        }
+
+        if end > 0 {
+            let probe = min(end, storage.length) - 1
+            if let attached = attachmentRange(at: probe) {
+                end = max(end, NSMaxRange(attached))
+            } else {
+                let composed = nsString.rangeOfComposedCharacterSequence(at: probe)
+                end = max(end, NSMaxRange(composed))
+            }
+        }
+
+        if end < storage.length, let attached = attachmentRange(at: end), attached.location < end {
+            end = NSMaxRange(attached)
+        }
+
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    func performTokenClick(from cell: TokenAttachmentCell) {
+        guard let storage = textStorage else { return }
+        var index = 0
+        while index < storage.length {
+            var effective = NSRange()
+            if let attachment = storage.attribute(.attachment, at: index, effectiveRange: &effective) as? NSTextAttachment,
+               attachment.attachmentCell === cell,
+               let rect = rectInView(forCharacterRange: NSRange(location: index, length: max(1, effective.length))) {
+                onTokenClick?(cell.token, rect, self)
+                return
+            }
+            index = max(NSMaxRange(effective), index + 1)
+        }
     }
 
     private func token(at point: NSPoint) -> (TextToken, NSRect)? {
@@ -175,9 +335,8 @@ final class TokenTextView: NSTextView {
     override func cut(_ sender: Any?) {
         let range = selectedRange()
         copy(sender)
-        guard range.length > 0, shouldChangeText(in: range, replacementString: "") else { return }
-        textStorage?.deleteCharacters(in: range)
-        didChangeText()
+        guard range.length > 0 else { return }
+        _ = replaceContent(in: range, with: NSAttributedString(string: "", attributes: plainAttributes), plain: "")
     }
 
     override func paste(_ sender: Any?) {
@@ -192,7 +351,8 @@ final class TokenTextView: NSTextView {
         let attributed = TaggedTextCodec.attributedString(
             resolving: NSAttributedString(string: string),
             kinds: kinds,
-            provider: tokenProvider
+            provider: tokenProvider,
+            attributes: plainAttributes
         )
         _ = insertAttributedContent(attributed)
     }
@@ -243,14 +403,15 @@ final class TokenTextView: NSTextView {
         guard selection.length > 0 else { return false }
         let document = TaggedTextCodec.document(from: selection)
         pboard.clearContents()
-        return pboard.writeObjects([TaggedTextCodec.pasteboardItem(from: document)])
+        return pboard.writeObjects([TaggedTextCodec.pasteboardItem(from: document, attributes: plainAttributes)])
     }
 
     override func readSelection(from pboard: NSPasteboard) -> Bool {
         guard let attributed = TaggedTextCodec.attributedString(
             fromPasteboard: pboard,
             kinds: kinds,
-            provider: tokenProvider
+            provider: tokenProvider,
+            attributes: plainAttributes
         ) else {
             return false
         }
@@ -270,13 +431,43 @@ final class TokenTextView: NSTextView {
     }
 
     private func insertAttributedContent(_ attributed: NSAttributedString) -> Bool {
-        let range = selectedRange()
-        let replacement = TaggedTextCodec.plainString(from: attributed)
-        guard shouldChangeText(in: range, replacementString: replacement) else { return false }
-        textStorage?.replaceCharacters(in: range, with: attributed)
-        didChangeText()
-        setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
-        return true
+        replaceContent(in: selectedRange(), with: attributed, plain: TaggedTextCodec.plainString(from: attributed))
+    }
+
+    private func expandSelectionForBackwardDelete() {
+        var range = selectedRange()
+        if range.length == 0, range.location > 0 {
+            let nsString = string as NSString
+            let composed = nsString.rangeOfComposedCharacterSequence(at: range.location - 1)
+            range = rangeCoveringAttachments(in: composed)
+        } else {
+            range = rangeCoveringAttachments(in: range)
+        }
+        setSelectedRange(range)
+    }
+
+    private func expandSelectionForForwardDelete() {
+        var range = selectedRange()
+        if range.length == 0, range.location < (textStorage?.length ?? 0) {
+            let nsString = string as NSString
+            let composed = nsString.rangeOfComposedCharacterSequence(at: range.location)
+            range = rangeCoveringAttachments(in: composed)
+        } else {
+            range = rangeCoveringAttachments(in: range)
+        }
+        setSelectedRange(range)
+    }
+
+    private func reapplyPlainAttributesKeepingTokens() {
+        guard let storage = textStorage, storage.length > 0 else { return }
+        undoManager?.disableUndoRegistration()
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length), options: []) { attributes, range, _ in
+            if attributes[.attachment] == nil {
+                storage.addAttributes(plainAttributes, range: range)
+            }
+        }
+        layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
+        undoManager?.enableUndoRegistration()
     }
 }
 

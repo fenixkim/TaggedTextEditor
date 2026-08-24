@@ -1,7 +1,7 @@
 import Foundation
 
 /// Host-owned catalog used only by the demo app.
-struct DemoCatalog: TokenProviding {
+struct DemoCatalog: TokenProviding, Sendable {
     private let mention = TokenKind.mention(menuTitle: "Personas")
     private let hashtag = TokenKind.hashtag(menuTitle: "Temas")
 

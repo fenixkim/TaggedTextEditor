@@ -16,6 +16,8 @@
 		51TTE204264EE37B00B057E5 /* TokenTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE104264EE37B00B057E5 /* TokenTextView.swift */; };
 		51TTE205264EE37B00B057E5 /* TaggedTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE105264EE37B00B057E5 /* TaggedTextEditor.swift */; };
 		51TTE206264EE37B00B057E5 /* DemoCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE106264EE37B00B057E5 /* DemoCatalog.swift */; };
+		51TTE207264EE37B00B057E5 /* TaggedTextStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE107264EE37B00B057E5 /* TaggedTextStyle.swift */; };
+		51TTE208264EE37B00B057E5 /* TaggedTextCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +32,8 @@
 		51TTE104264EE37B00B057E5 /* TokenTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenTextView.swift; sourceTree = "<group>"; };
 		51TTE105264EE37B00B057E5 /* TaggedTextEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaggedTextEditor.swift; sourceTree = "<group>"; };
 		51TTE106264EE37B00B057E5 /* DemoCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoCatalog.swift; sourceTree = "<group>"; };
+		51TTE107264EE37B00B057E5 /* TaggedTextStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaggedTextStyle.swift; sourceTree = "<group>"; };
+		51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaggedTextCodec.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -84,9 +88,11 @@
 			isa = PBXGroup;
 			children = (
 				51TTE105264EE37B00B057E5 /* TaggedTextEditor.swift */,
+				51TTE107264EE37B00B057E5 /* TaggedTextStyle.swift */,
 				51TTE101264EE37B00B057E5 /* TokenModels.swift */,
 				51TTE102264EE37B00B057E5 /* TokenSuggestionUI.swift */,
 				51TTE103264EE37B00B057E5 /* TokenAttachmentCell.swift */,
+				51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */,
 				51TTE104264EE37B00B057E5 /* TokenTextView.swift */,
 			);
 			name = TaggedTextEditor;
@@ -168,6 +174,8 @@
 				51TTE203264EE37B00B057E5 /* TokenAttachmentCell.swift in Sources */,
 				51TTE204264EE37B00B057E5 /* TokenTextView.swift in Sources */,
 				51TTE205264EE37B00B057E5 /* TaggedTextEditor.swift in Sources */,
+				51TTE207264EE37B00B057E5 /* TaggedTextStyle.swift in Sources */,
+				51TTE208264EE37B00B057E5 /* TaggedTextCodec.swift in Sources */,
 				51TTE206264EE37B00B057E5 /* DemoCatalog.swift in Sources */,
 				518EAA99264EE37A00B057E5 /* DemoApp.swift in Sources */,
 			);

@@ -1,18 +1,16 @@
 import Foundation
-import SwiftUI
 
 /// A trigger that starts a token, such as `@` or `#`.
-public struct TokenKind: Identifiable, Hashable {
+///
+/// Visual tint lives in `TaggedTextStyle`, not on the model, so documents
+/// compare by identity and content rather than by presentation.
+public struct TokenKind: Identifiable, Hashable, Sendable, Codable {
     public var id: String
     public var trigger: Character
     public var systemImage: String
-    public var tint: Color
     public var menuTitle: String
 
     public var prefix: String { String(trigger) }
-    public var chipForeground: Color { tint }
-    public var chipFill: Color { tint.opacity(0.16) }
-    public var chipStroke: Color { tint.opacity(0.4) }
 
     /// Characters that other apps may substitute for `trigger` when copying text.
     var pasteTriggers: [String] {
@@ -27,33 +25,53 @@ public struct TokenKind: Identifiable, Hashable {
         id: String,
         trigger: Character,
         systemImage: String,
-        tint: Color,
         menuTitle: String
     ) {
         self.id = id
         self.trigger = trigger
         self.systemImage = systemImage
-        self.tint = tint
         self.menuTitle = menuTitle
     }
 
-    public static func mention(
-        tint: Color = .accentColor,
-        menuTitle: String = "People"
-    ) -> TokenKind {
-        TokenKind(id: "mention", trigger: "@", systemImage: "at", tint: tint, menuTitle: menuTitle)
+    public static func mention(menuTitle: String = String(localized: "People")) -> TokenKind {
+        TokenKind(id: "mention", trigger: "@", systemImage: "at", menuTitle: menuTitle)
     }
 
-    public static func hashtag(
-        tint: Color = .indigo,
-        menuTitle: String = "Topics"
-    ) -> TokenKind {
-        TokenKind(id: "hashtag", trigger: "#", systemImage: "number", tint: tint, menuTitle: menuTitle)
+    public static func hashtag(menuTitle: String = String(localized: "Topics")) -> TokenKind {
+        TokenKind(id: "hashtag", trigger: "#", systemImage: "number", menuTitle: menuTitle)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, trigger, systemImage, menuTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        let triggerString = try container.decode(String.self, forKey: .trigger)
+        guard let character = triggerString.first else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .trigger,
+                in: container,
+                debugDescription: "Trigger must contain a character."
+            )
+        }
+        trigger = character
+        systemImage = try container.decode(String.self, forKey: .systemImage)
+        menuTitle = try container.decode(String.self, forKey: .menuTitle)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(String(trigger), forKey: .trigger)
+        try container.encode(systemImage, forKey: .systemImage)
+        try container.encode(menuTitle, forKey: .menuTitle)
     }
 }
 
 /// A resolved token that can live inside the editor.
-public struct TextToken: Identifiable, Hashable {
+public struct TextToken: Identifiable, Hashable, Sendable, Codable {
     /// Stable identity. Two people can share the same handle (`value`) if their `id` differs.
     public var id: String
     public var kind: TokenKind
@@ -84,7 +102,7 @@ public struct TextToken: Identifiable, Hashable {
 
 /// Supplies suggestions for a trigger and query. The host app owns the data.
 /// An empty query should return the full catalog so paste can restore chips.
-public protocol TokenProviding {
+public protocol TokenProviding: Sendable {
     func suggestions(kind: TokenKind, query: String) -> [TextToken]
 }
 
@@ -191,8 +209,8 @@ public struct TokenSuggestionContext {
 }
 
 /// Portable representation of editor contents: plain runs plus tokens.
-public struct TaggedTextDocument: Equatable {
-    public enum Run: Equatable {
+public struct TaggedTextDocument: Equatable, Sendable, Codable {
+    public enum Run: Equatable, Sendable, Codable {
         case text(String)
         case token(TextToken)
     }
@@ -209,9 +227,20 @@ public struct TaggedTextDocument: Equatable {
             return nil
         }
     }
+
+    public var plainText: String {
+        runs.map { run in
+            switch run {
+            case .text(let string):
+                return string
+            case .token(let token):
+                return token.displayLabel
+            }
+        }.joined()
+    }
 }
 
-struct TokenDraft {
+struct TokenDraft: Equatable {
     let kind: TokenKind
     let query: String
     let range: NSRange
