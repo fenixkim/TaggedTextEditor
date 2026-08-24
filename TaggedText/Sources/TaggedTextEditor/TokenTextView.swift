@@ -16,8 +16,8 @@ final class TokenTextView: NSTextView {
     private(set) var isApplyingProgrammaticChange = false
 
     private var appliedControlSize: ControlSize?
-    private var mouseDownPoint: NSPoint?
-    private var mouseDidDrag = false
+    private var pendingTokenClick: (token: TextToken, rect: NSRect, start: NSPoint)?
+    private let tokenClickSlop: CGFloat = 4
 
     var plainAttributes: [NSAttributedString.Key: Any] {
         [
@@ -146,29 +146,39 @@ final class TokenTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = convert(event.locationInWindow, from: nil)
-        mouseDidDrag = false
-        super.mouseDown(with: event)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        if let start = mouseDownPoint {
-            let point = convert(event.locationInWindow, from: nil)
-            if hypot(point.x - start.x, point.y - start.y) > 4 {
-                mouseDidDrag = true
-            }
+        let start = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 1, let hit = token(at: start) {
+            pendingTokenClick = (hit.0, hit.1, start)
+        } else {
+            pendingTokenClick = nil
         }
-        super.mouseDragged(with: event)
+        super.mouseDown(with: event)
+        // NSTextView tracks until mouseUp inside super.mouseDown, so the
+        // subclass never receives mouseUp for that gesture. Finish the click here.
+        if finishPendingTokenClick(clickCount: event.clickCount) {
+            pendingTokenClick = nil
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if !mouseDidDrag, event.clickCount == 1, let (token, rect) = token(at: point) {
-            onTokenClick?(token, rect, self)
-        }
-        mouseDownPoint = nil
-        mouseDidDrag = false
+        _ = finishPendingTokenClick(clickCount: event.clickCount)
+        pendingTokenClick = nil
         super.mouseUp(with: event)
+    }
+
+    /// Opens the token popover only for a click that did not turn into a drag.
+    /// Returns true when the pending gesture was consumed (click or drag).
+    @discardableResult
+    private func finishPendingTokenClick(clickCount: Int) -> Bool {
+        guard clickCount == 1, let pending = pendingTokenClick else { return false }
+        guard NSEvent.pressedMouseButtons & (1 << 0) == 0 else { return false }
+        let end = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        pendingTokenClick = nil
+        if hypot(end.x - pending.start.x, end.y - pending.start.y) > tokenClickSlop {
+            return true
+        }
+        onTokenClick?(pending.token, pending.rect, self)
+        return true
     }
 
     func currentDraft() -> TokenDraft? {
@@ -297,25 +307,19 @@ final class TokenTextView: NSTextView {
     }
 
     private func token(at point: NSPoint) -> (TextToken, NSRect)? {
-        guard let layoutManager, let textContainer else { return nil }
-
-        let containerPoint = NSPoint(
-            x: point.x - textContainerOrigin.x,
-            y: point.y - textContainerOrigin.y
-        )
-        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
-        let characterIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
-        guard characterIndex < (textStorage?.length ?? 0) else { return nil }
-
-        var effective = NSRange()
-        guard let attachment = textStorage?.attribute(.attachment, at: characterIndex, effectiveRange: &effective) as? NSTextAttachment,
-              let cell = attachment.attachmentCell as? TokenAttachmentCell,
-              let rect = rectInView(forCharacterRange: NSRange(location: characterIndex, length: 1)),
-              rect.insetBy(dx: -2, dy: -2).contains(point)
-        else {
-            return nil
+        guard let storage = textStorage else { return nil }
+        var index = 0
+        while index < storage.length {
+            var effective = NSRange()
+            if let attachment = storage.attribute(.attachment, at: index, effectiveRange: &effective) as? NSTextAttachment,
+               let cell = attachment.attachmentCell as? TokenAttachmentCell,
+               let rect = rectInView(forCharacterRange: NSRange(location: index, length: max(1, effective.length))),
+               rect.insetBy(dx: -2, dy: -2).contains(point) {
+                return (cell.token, rect)
+            }
+            index = max(NSMaxRange(effective), index + 1)
         }
-        return (cell.token, rect)
+        return nil
     }
 
     func rectInView(forCharacterRange range: NSRange) -> NSRect? {
