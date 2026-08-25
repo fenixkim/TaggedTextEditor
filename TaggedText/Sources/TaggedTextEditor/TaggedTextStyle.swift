@@ -176,28 +176,34 @@ public extension EnvironmentValues {
 }
 
 public extension View {
+    /// Sets chip fill, stroke, and label colors by kind.
     func taggedTextStyle(_ style: TaggedTextStyle) -> some View {
         environment(\.taggedTextStyle, style)
     }
 
+    /// Overrides the editor body color. Chips still use `taggedTextStyle`.
     func taggedTextForeground(_ color: Color) -> some View {
         environment(\.taggedTextForeground, color)
     }
 
+    /// Replaces the typing-suggestions popover, like `buttonStyle(_:)`.
     func taggedTextSuggestionStyle<S: TaggedTextSuggestionStyle>(_ style: S) -> some View {
         environment(\.taggedTextSuggestionStyle, AnyTaggedTextSuggestionStyle(style))
     }
 
+    /// Inline suggestion popover without declaring a style type.
     func taggedTextSuggestionStyle(
         @ViewBuilder content: @escaping (TaggedTextSuggestionContext) -> some View
     ) -> some View {
         taggedTextSuggestionStyle(ClosureTaggedTextSuggestionStyle(content: content))
     }
 
+    /// Replaces the chip-detail popover.
     func taggedTextDetailStyle<S: TaggedTextDetailStyle>(_ style: S) -> some View {
         environment(\.taggedTextDetailStyle, AnyTaggedTextDetailStyle(style))
     }
 
+    /// Inline chip-detail popover without declaring a style type.
     func taggedTextDetailStyle(
         @ViewBuilder content: @escaping (TaggedTextToken) -> some View
     ) -> some View {

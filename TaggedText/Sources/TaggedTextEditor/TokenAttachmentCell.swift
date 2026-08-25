@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// Draws an inline token chip as a TextKit 1 attachment cell.
+///
+/// `NSTextAttachmentCell` is the reason the editor stays on TextKit 1: the
+/// cell reports `cellSize()` into the glyph stream, so the chip is a real
+/// character (U+FFFC) rather than an overlay. A TK2 `ViewProvider` would
+/// replace this type, not sit beside it.
 final class TokenAttachmentCell: NSTextAttachmentCell {
     let token: TaggedTextToken
 

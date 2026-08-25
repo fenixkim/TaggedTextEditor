@@ -7,6 +7,13 @@ import SwiftUI
 /// `layoutDirection`, `taggedTextStyle`, `taggedTextSuggestionStyle`, and
 /// `taggedTextDetailStyle` from the environment the same way `TextField` does.
 /// Inline chips inherit that typography. AppKit types stay internal.
+///
+/// Chips are TextKit 1 attachments (`NSTextAttachmentCell`). That is required
+/// so each token occupies one character, backs up as a unit, and anchors
+/// popovers to the real glyph. TextKit 2 + `NSTextAttachmentViewProvider`
+/// is the long-term path once AppKit reliably hosts those views in
+/// `NSTextView`; do not switch stacks without re-proving those three
+/// behaviors.
 public struct TaggedTextEditor<Provider: TaggedTextProviding>: View {
     @Binding private var document: TaggedTextDocument
     private var kinds: [TaggedTextKind]
@@ -16,6 +23,16 @@ public struct TaggedTextEditor<Provider: TaggedTextProviding>: View {
     @Environment(\.self) private var environment
     @Environment(\.isEnabled) private var isEnabled
 
+    /// Creates an editor bound to `document`.
+    ///
+    /// - Parameters:
+    ///   - document: Text runs and resolved tokens. The editor writes back
+    ///     immediately when a chip is inserted, and after a short debounce
+    ///     while a `@` / `#` draft is still open.
+    ///   - kinds: Triggers the editor should recognize, typically
+    ///     `TaggedTextKind.mention()` and `.hashtag()`.
+    ///   - provider: Host-owned catalog and suggestion source.
+    ///   - emptySuggestionsText: Copy shown when the popover has no matches.
     public init(
         document: Binding<TaggedTextDocument>,
         kinds: [TaggedTextKind],

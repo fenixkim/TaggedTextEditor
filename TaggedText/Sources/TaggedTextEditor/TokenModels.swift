@@ -62,10 +62,12 @@ public struct TaggedTextKind: Identifiable, Hashable, Sendable, Codable {
         self.menuTitle = menuTitle
     }
 
+    /// `@` people tokens. Pass `menuTitle` to override the localized default.
     public static func mention(menuTitle: LocalizedStringResource = TaggedTextStrings.people) -> TaggedTextKind {
         TaggedTextKind(id: "mention", trigger: "@", systemImage: "at", menuTitle: String(localized: menuTitle))
     }
 
+    /// `#` topic tokens. Pass `menuTitle` to override the localized default.
     public static func hashtag(menuTitle: LocalizedStringResource = TaggedTextStrings.topics) -> TaggedTextKind {
         TaggedTextKind(id: "hashtag", trigger: "#", systemImage: "number", menuTitle: String(localized: menuTitle))
     }
@@ -133,8 +135,13 @@ public struct TaggedTextToken: Identifiable, Hashable, Sendable, Codable {
 ///
 /// `catalog` is the source of truth for paste and Space-to-chip matching.
 /// `suggestions` feeds the typing popover and is cancelled when the query changes.
+/// Homonyms that share a handle must have distinct `id` values; the editor
+/// never auto-converts ambiguous plain text into a chip.
 public protocol TaggedTextProviding: Sendable {
+    /// Every token the host is willing to resolve for `kind`.
     func catalog(kind: TaggedTextKind) -> [TaggedTextToken]
+    /// Matches for the current draft. Return quickly; a newer query cancels
+    /// the in-flight task.
     func suggestions(kind: TaggedTextKind, query: String) async -> [TaggedTextToken]
 }
 
@@ -255,6 +262,11 @@ public extension UTType {
 }
 
 /// Portable representation of editor contents: plain runs plus tokens.
+///
+/// Use this type with `ShareLink`, `.draggable`, and `.dropDestination`.
+/// That transfer uses `UTType.taggedText` (`com.taggedtext.taggedtext`).
+/// Internal copy/paste uses a different pasteboard type,
+/// `com.taggedtext.document`, so chips keep their `id` across homonyms.
 public struct TaggedTextDocument: Equatable, Sendable, Codable, Transferable {
     public enum Run: Equatable, Sendable, Codable {
         case text(String)

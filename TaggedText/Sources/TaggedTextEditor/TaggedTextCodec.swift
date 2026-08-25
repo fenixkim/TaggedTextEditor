@@ -1,5 +1,8 @@
 import AppKit
 
+/// Converts between `TaggedTextDocument`, TextKit attachments, and pasteboard
+/// payloads. The private type `com.taggedtext.document` carries token `id`s;
+/// `UTType.taggedText` is the public Transferable JSON and is a different UTI.
 enum TaggedTextCodec {
     static let pasteboardType = NSPasteboard.PasteboardType("com.taggedtext.document")
     static let maximumPayloadBytes = 256 * 1024

@@ -6,6 +6,10 @@ protocol SuggestionKeyHandling: AnyObject {
     func handleSuggestionKey(_ event: NSEvent) -> Bool
 }
 
+/// TextKit 1 editor that owns chips, drafts, and internal copy/paste.
+///
+/// Create instances with `makeTextKit1View()`. A stock `NSTextView` on
+/// macOS 26 is TextKit 2 and will not size `NSTextAttachmentCell` chips.
 final class TokenTextView: NSTextView {
     var kinds: [TaggedTextKind] = []
     var tokenProvider: (any TaggedTextProviding)?
@@ -42,6 +46,12 @@ final class TokenTextView: NSTextView {
         return style
     }
 
+    /// Builds an `NSTextView` on the TextKit 1 stack (storage + layout manager
+    /// + container). `NSTextAttachmentCell` only lays out and draws on TK1;
+    /// a default `NSTextView` on macOS 26 is TextKit 2 and leaves chips with
+    /// empty bounds. When migrating to `NSTextAttachmentViewProvider`, keep
+    /// this factory as the explicit TK1 opt-in until glyph occupancy, delete,
+    /// and popover anchors match today's behavior.
     static func makeTextKit1View() -> TokenTextView {
         let storage = NSTextStorage()
         let layoutManager = NSLayoutManager()
@@ -86,6 +96,7 @@ final class TokenTextView: NSTextView {
         setAccessibilityLabel(String(localized: TaggedTextStrings.textEditor))
     }
 
+    /// Applies the SwiftUI-resolved face to typing attributes and existing chips.
     func applyTypography(font: NSFont, color: NSColor, inset: CGFloat) {
         if appliedFontName == font.fontName,
            appliedFontSize == font.pointSize,
@@ -108,6 +119,7 @@ final class TokenTextView: NSTextView {
         needsDisplay = true
     }
 
+    /// Mirrors SwiftUI `layoutDirection` onto paragraph style and UI direction.
     func applyWritingDirection(_ direction: NSWritingDirection) {
         if appliedWritingDirection == direction { return }
         appliedWritingDirection = direction
@@ -203,6 +215,7 @@ final class TokenTextView: NSTextView {
         return true
     }
 
+    /// Open `@` / `#` query ending at the caret, scanning backward in logical order.
     func currentDraft() -> TokenDraft? {
         guard !hasMarkedText() else { return nil }
         let selected = selectedRange()
