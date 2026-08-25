@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 final class TokenAttachmentCell: NSTextAttachmentCell {
-    let token: TextToken
+    let token: TaggedTextToken
 
-    init(token: TextToken) {
+    init(token: TaggedTextToken) {
         self.token = token
         super.init(textCell: token.displayLabel)
     }
@@ -13,9 +13,15 @@ final class TokenAttachmentCell: NSTextAttachmentCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Face copied from the editor. `NSTextView.font` follows the caret and
+    /// shrinks when the insertion point sits on an attachment.
+    var typographyFont: NSFont?
+
     private var chipFont: NSFont {
-        let base = (controlView as? NSTextView)?.font ?? NSFont.preferredFont(forTextStyle: .body)
-        return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
+        let base = typographyFont
+            ?? (controlView as? TokenTextView)?.editorFont
+            ?? NSFont.preferredFont(forTextStyle: .body)
+        return TaggedTextAppKitBridge.emphasized(base)
     }
 
     private var appearance: TaggedTextKindAppearance {
@@ -37,8 +43,12 @@ final class TokenAttachmentCell: NSTextAttachmentCell {
 
     override func cellSize() -> NSSize {
         let textSize = label.size()
-        let minimumHeight = chipFont.boundingRectForFont.height + 6
-        return NSSize(width: ceil(textSize.width) + 18, height: ceil(max(textSize.height + 6, minimumHeight)))
+        let horizontal = ceil(max(10, chipFont.pointSize * 0.9))
+        let vertical = ceil(max(4, chipFont.pointSize * 0.35))
+        return NSSize(
+            width: ceil(textSize.width) + horizontal,
+            height: ceil(max(textSize.height + vertical, chipFont.boundingRectForFont.height + vertical))
+        )
     }
 
     override func cellBaselineOffset() -> NSPoint {
@@ -94,7 +104,7 @@ final class TokenAttachmentCell: NSTextAttachmentCell {
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         [
-            NSAccessibilityCustomAction(name: String(localized: "Show Details")) { [weak self] in
+            NSAccessibilityCustomAction(name: String(localized: TaggedTextStrings.showDetails)) { [weak self] in
                 guard let self else { return false }
                 (self.controlView as? TokenTextView)?.performTokenClick(from: self)
                 return true
@@ -104,9 +114,11 @@ final class TokenAttachmentCell: NSTextAttachmentCell {
 }
 
 extension NSAttributedString {
-    static func token(_ token: TextToken) -> NSAttributedString {
+    static func token(_ token: TaggedTextToken, font: NSFont? = nil) -> NSAttributedString {
         let attachment = NSTextAttachment()
-        attachment.attachmentCell = TokenAttachmentCell(token: token)
+        let cell = TokenAttachmentCell(token: token)
+        cell.typographyFont = font
+        attachment.attachmentCell = cell
         return NSAttributedString(attachment: attachment)
     }
 }

@@ -18,6 +18,7 @@
 		51TTE206264EE37B00B057E5 /* DemoCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE106264EE37B00B057E5 /* DemoCatalog.swift */; };
 		51TTE207264EE37B00B057E5 /* TaggedTextStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE107264EE37B00B057E5 /* TaggedTextStyle.swift */; };
 		51TTE208264EE37B00B057E5 /* TaggedTextCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */; };
+		51TTE209264EE37B00B057E5 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 51TTE109264EE37B00B057E5 /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +35,7 @@
 		51TTE106264EE37B00B057E5 /* DemoCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoCatalog.swift; sourceTree = "<group>"; };
 		51TTE107264EE37B00B057E5 /* TaggedTextStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaggedTextStyle.swift; sourceTree = "<group>"; };
 		51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaggedTextCodec.swift; sourceTree = "<group>"; };
+		51TTE109264EE37B00B057E5 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +96,7 @@
 				51TTE103264EE37B00B057E5 /* TokenAttachmentCell.swift */,
 				51TTE108264EE37B00B057E5 /* TaggedTextCodec.swift */,
 				51TTE104264EE37B00B057E5 /* TokenTextView.swift */,
+				51TTE109264EE37B00B057E5 /* Localizable.xcstrings */,
 			);
 			name = TaggedTextEditor;
 			path = Sources/TaggedTextEditor;
@@ -140,6 +143,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				es,
 				Base,
 			);
 			mainGroup = 518EAA8C264EE37A00B057E5;
@@ -158,6 +162,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				518EAA9D264EE37B00B057E5 /* Assets.xcassets in Resources */,
+				51TTE209264EE37B00B057E5 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -319,6 +324,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TaggedText/Demo/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -351,6 +357,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TaggedText/Demo/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (

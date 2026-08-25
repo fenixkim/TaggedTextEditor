@@ -7,23 +7,39 @@ protocol SuggestionKeyHandling: AnyObject {
 }
 
 final class TokenTextView: NSTextView {
-    var kinds: [TokenKind] = []
-    var tokenProvider: (any TokenProviding)?
+    var kinds: [TaggedTextKind] = []
+    var tokenProvider: (any TaggedTextProviding)?
     var onDraftChange: ((TokenDraft?) -> Void)?
-    var onTokenClick: ((TextToken, NSRect, NSView) -> Void)?
-    var exactMatch: ((TokenKind, String) -> TextToken?)?
+    var onTokenClick: ((TaggedTextToken, NSRect, NSView) -> Void)?
+    var exactMatch: ((TaggedTextKind, String) -> TaggedTextToken?)?
     var tokenStyle = TaggedTextStyle.automatic
     private(set) var isApplyingProgrammaticChange = false
+    /// Resolved editor face. `NSTextView.font` tracks the caret and shrinks
+    /// back to the attachment's implicit size, so chips must not read that.
+    private(set) var editorFont: NSFont = NSFont.preferredFont(forTextStyle: .body)
 
-    private var appliedControlSize: ControlSize?
-    private var pendingTokenClick: (token: TextToken, rect: NSRect, start: NSPoint)?
+    private var appliedFontName: String?
+    private var appliedFontSize: CGFloat?
+    private var appliedColor: NSColor?
+    private var appliedInset: CGFloat?
+    private var appliedWritingDirection: NSWritingDirection = .natural
+    private(set) var writingDirection: NSWritingDirection = .natural
+    private var pendingTokenClick: (token: TaggedTextToken, rect: NSRect, start: NSPoint)?
     private let tokenClickSlop: CGFloat = 4
 
     var plainAttributes: [NSAttributedString.Key: Any] {
         [
-            .font: font ?? NSFont.preferredFont(forTextStyle: .body),
-            .foregroundColor: NSColor.labelColor
+            .font: editorFont,
+            .foregroundColor: textColor ?? NSColor.labelColor,
+            .paragraphStyle: paragraphStyle
         ]
+    }
+
+    private var paragraphStyle: NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = writingDirection
+        style.alignment = .natural
+        return style
     }
 
     static func makeTextKit1View() -> TokenTextView {
@@ -58,6 +74,7 @@ final class TokenTextView: NSTextView {
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         font = NSFont.preferredFont(forTextStyle: .body)
+        editorFont = font ?? editorFont
         textColor = .labelColor
         insertionPointColor = .labelColor
         backgroundColor = .clear
@@ -66,32 +83,37 @@ final class TokenTextView: NSTextView {
         typingAttributes = plainAttributes
         focusRingType = .default
         setAccessibilityRole(.textArea)
-        setAccessibilityLabel(String(localized: "Text Editor"))
+        setAccessibilityLabel(String(localized: TaggedTextStrings.textEditor))
     }
 
-    func applyMetrics(_ controlSize: ControlSize) {
-        guard appliedControlSize != controlSize else { return }
-        appliedControlSize = controlSize
-
-        let pointSize: CGFloat
-        let inset: CGFloat
-        switch controlSize {
-        case .mini:
-            pointSize = NSFont.systemFontSize(for: .mini)
-            inset = 6
-        case .small:
-            pointSize = NSFont.systemFontSize(for: .small)
-            inset = 8
-        case .large:
-            pointSize = NSFont.systemFontSize(for: .large)
-            inset = 12
-        default:
-            pointSize = NSFont.systemFontSize
-            inset = 10
+    func applyTypography(font: NSFont, color: NSColor, inset: CGFloat) {
+        if appliedFontName == font.fontName,
+           appliedFontSize == font.pointSize,
+           appliedColor == color,
+           appliedInset == inset {
+            return
         }
-
-        font = NSFont.systemFont(ofSize: pointSize)
+        appliedFontName = font.fontName
+        appliedFontSize = font.pointSize
+        appliedColor = color
+        appliedInset = inset
+        editorFont = font
+        self.font = font
+        textColor = color
+        insertionPointColor = color
         textContainerInset = NSSize(width: inset, height: inset)
+        typingAttributes = plainAttributes
+        reapplyPlainAttributesKeepingTokens()
+        refreshAttachmentMetrics()
+        needsDisplay = true
+    }
+
+    func applyWritingDirection(_ direction: NSWritingDirection) {
+        if appliedWritingDirection == direction { return }
+        appliedWritingDirection = direction
+        writingDirection = direction
+        baseWritingDirection = direction
+        userInterfaceLayoutDirection = direction == .rightToLeft ? .rightToLeft : .leftToRight
         typingAttributes = plainAttributes
         reapplyPlainAttributesKeepingTokens()
         needsDisplay = true
@@ -193,12 +215,12 @@ final class TokenTextView: NSTextView {
               let caretIndex = String.Index(caret, within: full)
         else { return nil }
 
+        // Triggers are prefixes in logical order (`@alice`). Typing always
+        // inserts before the caret, including in an RTL paragraph.
         var start = caretIndex
         while start > full.startIndex {
             let previous = full.index(before: start)
-            let character = full[previous]
-            if character == "\u{FFFC}" { break }
-            if character.isWhitespace || character.isNewline { break }
+            if full[previous].isTokenDraftBoundary { break }
             start = previous
         }
 
@@ -211,8 +233,8 @@ final class TokenTextView: NSTextView {
         return nil
     }
 
-    func insertToken(_ token: TextToken, replacing range: NSRange) {
-        let replacement = NSMutableAttributedString(attributedString: .token(token))
+    func insertToken(_ token: TaggedTextToken, replacing range: NSRange) {
+        let replacement = NSMutableAttributedString(attributedString: .token(token, font: editorFont))
         replacement.append(NSAttributedString(string: " ", attributes: plainAttributes))
         _ = replaceContent(in: range, with: replacement, plain: token.displayLabel + " ")
     }
@@ -239,6 +261,7 @@ final class TokenTextView: NSTextView {
         let location = min(selected.location, maxLength)
         let length = min(selected.length, max(0, maxLength - location))
         setSelectedRange(NSRange(location: location, length: length))
+        refreshAttachmentMetrics()
     }
 
     func makeDocument() -> TaggedTextDocument {
@@ -306,7 +329,7 @@ final class TokenTextView: NSTextView {
         }
     }
 
-    private func token(at point: NSPoint) -> (TextToken, NSRect)? {
+    private func token(at point: NSPoint) -> (TaggedTextToken, NSRect)? {
         guard let storage = textStorage else { return nil }
         var index = 0
         while index < storage.length {
@@ -472,6 +495,48 @@ final class TokenTextView: NSTextView {
         }
         layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
         undoManager?.enableUndoRegistration()
+    }
+
+    /// TextKit caches `cellSize()` for attachments. Push the resolved face onto
+    /// each chip and drop that cache so `.title` and control-size changes land.
+    func refreshAttachmentMetrics() {
+        guard let storage = textStorage else { return }
+        let full = NSRange(location: 0, length: storage.length)
+        guard full.length > 0 else { return }
+
+        storage.beginEditing()
+        var index = 0
+        while index < storage.length {
+            var effective = NSRange()
+            if let attachment = storage.attribute(.attachment, at: index, effectiveRange: &effective) as? NSTextAttachment,
+               let cell = attachment.attachmentCell as? TokenAttachmentCell {
+                cell.controlView = self
+                cell.typographyFont = editorFont
+                attachment.attachmentCell = cell
+                storage.addAttribute(.attachment, value: attachment, range: effective)
+            }
+            index = max(NSMaxRange(effective), index + 1)
+        }
+        storage.endEditing()
+
+        layoutManager?.invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
+        layoutManager?.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
+    }
+}
+
+extension Character {
+    /// Whitespace, chips, and explicit BiDi marks end a `@` / `#` draft.
+    var isTokenDraftBoundary: Bool {
+        if self == "\u{FFFC}" { return true }
+        if isWhitespace || isNewline { return true }
+        return unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                return true
+            default:
+                return false
+            }
+        }
     }
 }
 

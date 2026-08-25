@@ -3,49 +3,29 @@ import SwiftUI
 
 /// Drop-in SwiftUI editor for free text plus inline tokens.
 ///
-/// Reads `isEnabled`, `isFocused`, and `controlSize` from the environment the
-/// same way `TextField` does. AppKit types stay internal to the representable.
-public struct TaggedTextEditor<Provider: TokenProviding>: View {
+/// Reads `isEnabled`, `isFocused`, `font`, `fontDesign`, `controlSize`,
+/// `layoutDirection`, `taggedTextStyle`, `taggedTextSuggestionStyle`, and
+/// `taggedTextDetailStyle` from the environment the same way `TextField` does.
+/// Inline chips inherit that typography. AppKit types stay internal.
+public struct TaggedTextEditor<Provider: TaggedTextProviding>: View {
     @Binding private var document: TaggedTextDocument
-    private var kinds: [TokenKind]
+    private var kinds: [TaggedTextKind]
     private var provider: Provider
-    private var emptySuggestionsText: String
-    private var suggestionContent: (TokenSuggestionContext) -> AnyView
-    private var detailContent: (TextToken) -> AnyView
+    private var emptySuggestionsText: LocalizedStringResource
 
+    @Environment(\.self) private var environment
     @Environment(\.isEnabled) private var isEnabled
 
-    /// Default suggestion and detail popovers.
     public init(
         document: Binding<TaggedTextDocument>,
-        kinds: [TokenKind],
+        kinds: [TaggedTextKind],
         provider: Provider,
-        emptySuggestionsText: String = String(localized: "No Matches")
-    ) {
-        self.init(
-            document: document,
-            kinds: kinds,
-            provider: provider,
-            emptySuggestionsText: emptySuggestionsText,
-            suggestions: { TokenSuggestionListView(context: $0) },
-            detail: { TokenDetailView(token: $0) }
-        )
-    }
-
-    public init(
-        document: Binding<TaggedTextDocument>,
-        kinds: [TokenKind],
-        provider: Provider,
-        emptySuggestionsText: String = String(localized: "No Matches"),
-        @ViewBuilder suggestions: @escaping (TokenSuggestionContext) -> some View,
-        @ViewBuilder detail: @escaping (TextToken) -> some View
+        emptySuggestionsText: LocalizedStringResource = TaggedTextStrings.noMatches
     ) {
         self._document = document
         self.kinds = kinds
         self.provider = provider
         self.emptySuggestionsText = emptySuggestionsText
-        self.suggestionContent = { AnyView(suggestions($0)) }
-        self.detailContent = { AnyView(detail($0)) }
     }
 
     public var body: some View {
@@ -54,20 +34,32 @@ public struct TaggedTextEditor<Provider: TokenProviding>: View {
             kinds: kinds,
             provider: provider,
             emptySuggestionsText: emptySuggestionsText,
-            suggestionContent: suggestionContent,
-            detailContent: detailContent
+            suggestionContent: { environment.taggedTextSuggestionStyle.makeBody(configuration: $0) },
+            detailContent: { environment.taggedTextDetailStyle.makeBody(configuration: $0) },
+            font: environment.font,
+            controlSize: environment.controlSize,
+            fontResolutionContext: environment.fontResolutionContext,
+            taggedTextStyle: environment.taggedTextStyle,
+            foreground: environment.taggedTextForeground,
+            layoutDirection: environment.layoutDirection
         )
         .focusable(isEnabled)
     }
 }
 
-private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
+private struct Representable<Provider: TaggedTextProviding>: NSViewRepresentable {
     @Binding var document: TaggedTextDocument
-    var kinds: [TokenKind]
+    var kinds: [TaggedTextKind]
     var provider: Provider
-    var emptySuggestionsText: String
-    var suggestionContent: (TokenSuggestionContext) -> AnyView
-    var detailContent: (TextToken) -> AnyView
+    var emptySuggestionsText: LocalizedStringResource
+    var suggestionContent: (TaggedTextSuggestionContext) -> AnyView
+    var detailContent: (TaggedTextToken) -> AnyView
+    var font: Font?
+    var controlSize: ControlSize
+    var fontResolutionContext: Font.Context
+    var taggedTextStyle: TaggedTextStyle
+    var foreground: Color?
+    var layoutDirection: LayoutDirection
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -127,6 +119,7 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
         context.coordinator.emptySuggestionsText = emptySuggestionsText
         context.coordinator.suggestionContent = suggestionContent
         context.coordinator.detailContent = detailContent
+        context.coordinator.refreshOpenSuggestionPopover()
         context.coordinator.textView?.kinds = kinds
         context.coordinator.textView?.tokenProvider = provider
 
@@ -153,8 +146,18 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
     private func applyEnvironment(_ environment: EnvironmentValues, to textView: TokenTextView, coordinator: Coordinator) {
         let enabled = environment.isEnabled
         let focused = environment.isFocused
-        textView.tokenStyle = environment.taggedTextStyle
-        textView.applyMetrics(environment.controlSize)
+        textView.tokenStyle = taggedTextStyle
+        textView.applyTypography(
+            font: TaggedTextAppKitBridge.font(
+                font,
+                controlSize: controlSize,
+                context: fontResolutionContext
+            ),
+            color: TaggedTextAppKitBridge.foregroundColor(foreground),
+            inset: TaggedTextAppKitBridge.inset(for: controlSize)
+        )
+        textView.applyWritingDirection(TaggedTextAppKitBridge.writingDirection(for: layoutDirection))
+        coordinator.layoutDirection = layoutDirection
         textView.isEditable = enabled
         textView.isSelectable = true
 
@@ -181,13 +184,14 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate, SuggestionKeyHandling {
         var document: Binding<TaggedTextDocument>
-        var kinds: [TokenKind]
-        var provider: any TokenProviding
-        var emptySuggestionsText: String
-        var suggestionContent: (TokenSuggestionContext) -> AnyView
-        var detailContent: (TextToken) -> AnyView
+        var kinds: [TaggedTextKind]
+        var provider: any TaggedTextProviding
+        var emptySuggestionsText: LocalizedStringResource
+        var suggestionContent: (TaggedTextSuggestionContext) -> AnyView
+        var detailContent: (TaggedTextToken) -> AnyView
         var renderedDocument = TaggedTextDocument()
         var hadSwiftUIFocus = false
+        var layoutDirection = LayoutDirection.leftToRight
 
         weak var textView: TokenTextView?
         let suggestionState = TokenSuggestionState()
@@ -197,15 +201,16 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
         private var detailController: NSHostingController<AnyView>?
         private var currentDraft: TokenDraft?
         private var suggestionTask: Task<Void, Never>?
+        private var publishTask: Task<Void, Never>?
         private var boundsObserver: NSObjectProtocol?
 
         init(
             document: Binding<TaggedTextDocument>,
-            kinds: [TokenKind],
-            provider: any TokenProviding,
-            emptySuggestionsText: String,
-            suggestionContent: @escaping (TokenSuggestionContext) -> AnyView,
-            detailContent: @escaping (TextToken) -> AnyView
+            kinds: [TaggedTextKind],
+            provider: any TaggedTextProviding,
+            emptySuggestionsText: LocalizedStringResource,
+            suggestionContent: @escaping (TaggedTextSuggestionContext) -> AnyView,
+            detailContent: @escaping (TaggedTextToken) -> AnyView
         ) {
             self.document = document
             self.kinds = kinds
@@ -251,6 +256,7 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
 
         func tearDown() {
             suggestionTask?.cancel()
+            publishTask?.cancel()
             closeSuggestions()
             closeDetail()
             if let boundsObserver {
@@ -265,8 +271,14 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
             SuggestionPopoverRoot(
                 state: suggestionState,
                 emptyText: emptySuggestionsText,
+                layoutDirection: layoutDirection,
                 content: suggestionContent
             )
+        }
+
+        func refreshOpenSuggestionPopover() {
+            guard suggestionPopover.isShown else { return }
+            suggestionsController?.rootView = makeSuggestionRoot()
         }
 
         func handleDraft(_ draft: TokenDraft?, in textView: TokenTextView) {
@@ -285,7 +297,9 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard let self, !Task.isCancelled else { return }
                 guard self.currentDraft?.query == draft.query, self.currentDraft?.kind == draft.kind else { return }
-                let matches = self.provider.suggestions(kind: draft.kind, query: draft.query)
+                let matches = await self.provider.suggestions(kind: draft.kind, query: draft.query)
+                guard !Task.isCancelled else { return }
+                guard self.currentDraft?.query == draft.query, self.currentDraft?.kind == draft.kind else { return }
                 self.suggestionState.update(kind: draft.kind, query: draft.query, matches: matches)
                 self.suggestionsController?.rootView = self.makeSuggestionRoot()
                 guard let rect = textView.rectInView(forCharacterRange: draft.range) else { return }
@@ -315,9 +329,9 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
             }
         }
 
-        func showDetail(for token: TextToken, relativeTo rect: NSRect, of view: NSView) {
+        func showDetail(for token: TaggedTextToken, relativeTo rect: NSRect, of view: NSView) {
             closeSuggestions()
-            let root = detailContent(token)
+            let root = AnyView(detailContent(token).environment(\.layoutDirection, layoutDirection))
             if let detailController {
                 detailController.rootView = root
             } else {
@@ -329,11 +343,11 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
             detailPopover.showAbove(rect, of: view)
         }
 
-        func exactMatch(kind: TokenKind, query: String) -> TextToken? {
+        func exactMatch(kind: TaggedTextKind, query: String) -> TaggedTextToken? {
             TokenResolver.resolve(kind: kind, query: query, provider: provider, strict: true)
         }
 
-        func insert(_ token: TextToken) {
+        func insert(_ token: TaggedTextToken) {
             guard let textView, let draft = currentDraft ?? textView.currentDraft() else { return }
             textView.insertToken(token, replacing: draft.range)
             currentDraft = nil
@@ -366,7 +380,20 @@ private struct Representable<Provider: TokenProviding>: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
-            publishDocument(from: textView)
+            schedulePublish(from: textView, immediate: textView.currentDraft() == nil)
+        }
+
+        private func schedulePublish(from textView: TokenTextView, immediate: Bool) {
+            publishTask?.cancel()
+            if immediate {
+                publishDocument(from: textView)
+                return
+            }
+            publishTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard let self, !Task.isCancelled, let textView = self.textView else { return }
+                self.publishDocument(from: textView)
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {

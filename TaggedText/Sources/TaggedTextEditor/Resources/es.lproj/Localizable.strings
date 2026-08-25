@@ -1,0 +1,14 @@
+/* Default menu title for @mention tokens. */
+"People" = "Personas";
+
+/* Default menu title for #hashtag tokens. */
+"Topics" = "Temas";
+
+/* Empty state in the token suggestion popover. */
+"No Matches" = "Sin coincidencias";
+
+/* VoiceOver action that opens the token detail popover. */
+"Show Details" = "Mostrar detalles";
+
+/* Accessibility label for the tagged text editor. */
+"Text Editor" = "Editor de texto";

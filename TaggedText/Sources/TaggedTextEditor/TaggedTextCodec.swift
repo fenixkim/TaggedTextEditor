@@ -22,7 +22,7 @@ enum TaggedTextCodec {
             case .text(let string):
                 content.append(NSAttributedString(string: string, attributes: attrs))
             case .token(let token):
-                content.append(.token(token))
+                content.append(.token(token, font: attrs[.font] as? NSFont))
             }
         }
         return content
@@ -113,8 +113,8 @@ enum TaggedTextCodec {
 
     static func attributedString(
         fromPasteboard pboard: NSPasteboard,
-        kinds: [TokenKind],
-        provider: (any TokenProviding)?,
+        kinds: [TaggedTextKind],
+        provider: (any TaggedTextProviding)?,
         attributes: [NSAttributedString.Key: Any]? = nil
     ) -> NSAttributedString? {
         if let data = data(fromPasteboard: pboard),
@@ -165,11 +165,12 @@ enum TaggedTextCodec {
 
     static func attributedString(
         resolving incoming: NSAttributedString,
-        kinds: [TokenKind],
-        provider: (any TokenProviding)?,
+        kinds: [TaggedTextKind],
+        provider: (any TaggedTextProviding)?,
         attributes: [NSAttributedString.Key: Any]? = nil
     ) -> NSAttributedString {
-        var document = document(from: incoming)
+        let sanitized = incoming.strippingLinks()
+        var document = document(from: sanitized)
         if let provider {
             document = resolvingTokens(in: document, kinds: kinds, provider: provider)
             document = resolvingTitles(in: document, kinds: kinds, provider: provider)
@@ -179,8 +180,8 @@ enum TaggedTextCodec {
 
     static func resolvingTokens(
         in document: TaggedTextDocument,
-        kinds: [TokenKind],
-        provider: any TokenProviding
+        kinds: [TaggedTextKind],
+        provider: any TaggedTextProviding
     ) -> TaggedTextDocument {
         guard !kinds.isEmpty else { return document }
 
@@ -211,8 +212,8 @@ enum TaggedTextCodec {
 
     private static func document(
         fromMarkedHTML html: String,
-        kinds: [TokenKind],
-        provider: (any TokenProviding)?
+        kinds: [TaggedTextKind],
+        provider: (any TaggedTextProviding)?
     ) -> TaggedTextDocument? {
         guard html.utf8.count <= maximumPayloadBytes,
               let regex = try? NSRegularExpression(
@@ -257,9 +258,9 @@ enum TaggedTextCodec {
 
     private static func token(
         fromHTMLPayload payload: String,
-        kinds: [TokenKind],
-        provider: (any TokenProviding)?
-    ) -> TextToken? {
+        kinds: [TaggedTextKind],
+        provider: (any TaggedTextProviding)?
+    ) -> TaggedTextToken? {
         let marker = unescapeHTML(payload)
         if let provider, let token = TokenResolver.token(id: marker, kinds: kinds, provider: provider) {
             return token
@@ -272,7 +273,7 @@ enum TaggedTextCodec {
         if let provider, let resolved = TokenResolver.resolve(kind: kind, query: value, provider: provider, strict: false) {
             return resolved
         }
-        return TextToken(kind: kind, value: value, title: value)
+        return TaggedTextToken(kind: kind, value: value, title: value)
     }
 
     private static func visibleHTMLText(_ html: String) -> String {
@@ -332,8 +333,8 @@ enum TaggedTextCodec {
 
     private static func tokenRuns(
         in string: String,
-        kinds: [TokenKind],
-        provider: any TokenProviding
+        kinds: [TaggedTextKind],
+        provider: any TaggedTextProviding
     ) -> [TaggedTextDocument.Run] {
         let nsString = string as NSString
         var runs: [TaggedTextDocument.Run] = []
@@ -350,7 +351,7 @@ enum TaggedTextCodec {
             if canStartToken(at: index, in: nsString) {
                 let start = index
                 let cursor = skipIgnorable(from: index, in: nsString)
-                var matchedToken: TextToken?
+                var matchedToken: TaggedTextToken?
                 var matchedEnd = cursor
 
                 for kind in kinds {
@@ -397,12 +398,12 @@ enum TaggedTextCodec {
 
     private static func resolvingTitles(
         in document: TaggedTextDocument,
-        kinds: [TokenKind],
-        provider: any TokenProviding
+        kinds: [TaggedTextKind],
+        provider: any TaggedTextProviding
     ) -> TaggedTextDocument {
-        var phrases: [(token: TextToken, title: String)] = []
+        var phrases: [(token: TaggedTextToken, title: String)] = []
         for kind in kinds {
-            for token in provider.suggestions(kind: kind, query: "") {
+            for token in provider.catalog(kind: kind) {
                 let title = token.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard title.contains(" ") else { continue }
                 phrases.append((token, title))
@@ -428,7 +429,7 @@ enum TaggedTextCodec {
 
     private static func titleRuns(
         in string: String,
-        phrases: [(token: TextToken, title: String)]
+        phrases: [(token: TaggedTextToken, title: String)]
     ) -> [TaggedTextDocument.Run] {
         let nsString = string as NSString
         var runs: [TaggedTextDocument.Run] = []
@@ -498,7 +499,7 @@ enum TaggedTextCodec {
         return cursor
     }
 
-    private static func matchTrigger(_ kind: TokenKind, at index: Int, in nsString: NSString) -> Int? {
+    private static func matchTrigger(_ kind: TaggedTextKind, at index: Int, in nsString: NSString) -> Int? {
         for trigger in kind.pasteTriggers {
             let triggerString = trigger as NSString
             let length = triggerString.length
@@ -543,7 +544,7 @@ enum TaggedTextCodec {
         return data
     }
 
-    static func document(fromPasteboardData data: Data, kinds: [TokenKind], provider: (any TokenProviding)? = nil) -> TaggedTextDocument? {
+    static func document(fromPasteboardData data: Data, kinds: [TaggedTextKind], provider: (any TaggedTextProviding)? = nil) -> TaggedTextDocument? {
         guard data.count <= maximumPayloadBytes,
               let payload = try? JSONDecoder().decode(PasteboardDocument.self, from: data)
         else { return nil }
@@ -587,7 +588,7 @@ private struct PasteboardToken: Codable {
     var subtitle: String
     var detail: String
 
-    init(_ token: TextToken) {
+    init(_ token: TaggedTextToken) {
         id = token.id
         kindId = token.kind.id
         trigger = String(token.kind.trigger)
@@ -599,8 +600,8 @@ private struct PasteboardToken: Codable {
         detail = token.detail
     }
 
-    func makeToken(kinds: [TokenKind], provider: (any TokenProviding)?) -> TextToken {
-        let kind = kinds.first(where: { $0.id == kindId }) ?? TokenKind(
+    func makeToken(kinds: [TaggedTextKind], provider: (any TaggedTextProviding)?) -> TaggedTextToken {
+        let kind = kinds.first(where: { $0.id == kindId }) ?? TaggedTextKind(
             id: kindId,
             trigger: trigger.first ?? "@",
             systemImage: systemImage,
@@ -610,6 +611,18 @@ private struct PasteboardToken: Codable {
         if let provider, let catalog = TokenResolver.token(id: resolvedID, kinds: kinds, provider: provider) {
             return catalog
         }
-        return TextToken(id: resolvedID, kind: kind, value: value, title: title, subtitle: subtitle, detail: detail)
+        return TaggedTextToken(id: resolvedID, kind: kind, value: value, title: title, subtitle: subtitle, detail: detail)
+    }
+}
+
+private extension NSAttributedString {
+    func strippingLinks() -> NSAttributedString {
+        guard length > 0 else { return self }
+        let mutable = NSMutableAttributedString(attributedString: self)
+        let range = NSRange(location: 0, length: mutable.length)
+        mutable.removeAttribute(.link, range: range)
+        mutable.removeAttribute(.underlineStyle, range: range)
+        mutable.removeAttribute(.underlineColor, range: range)
+        return mutable
     }
 }

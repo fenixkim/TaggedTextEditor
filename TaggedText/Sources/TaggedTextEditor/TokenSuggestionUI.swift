@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Default detail popover. Replace it by passing `detail:` to `TaggedTextEditor`.
-public struct TokenDetailView: View {
-    public let token: TextToken
+/// Built-in chip-detail popover. Swap it by conforming to `TaggedTextDetailStyle`.
+public struct TaggedTextDetailView: View {
+    public let token: TaggedTextToken
 
-    public init(token: TextToken) {
+    public init(token: TaggedTextToken) {
         self.token = token
     }
 
@@ -28,11 +28,11 @@ public struct TokenDetailView: View {
     }
 }
 
-/// Default suggestion popover. Replace it by passing `suggestions:` to `TaggedTextEditor`.
-public struct TokenSuggestionListView: View {
-    public let context: TokenSuggestionContext
+/// Built-in suggestions list. Swap it by conforming to `TaggedTextSuggestionStyle`.
+public struct TaggedTextSuggestionListView: View {
+    public let context: TaggedTextSuggestionContext
 
-    public init(context: TokenSuggestionContext) {
+    public init(context: TaggedTextSuggestionContext) {
         self.context = context
     }
 
@@ -88,35 +88,39 @@ public struct TokenSuggestionListView: View {
 
 struct SuggestionPopoverRoot<Content: View>: View {
     @Bindable var state: TokenSuggestionState
-    var emptyText: String
-    var content: (TokenSuggestionContext) -> Content
+    var emptyText: LocalizedStringResource
+    var layoutDirection: LayoutDirection
+    var content: (TaggedTextSuggestionContext) -> Content
 
     var body: some View {
-        if let kind = state.kind {
-            content(
-                TokenSuggestionContext(
-                    kind: kind,
-                    query: state.query,
-                    matches: state.matches,
-                    highlightedIndex: state.highlightedIndex,
-                    emptyText: emptyText,
-                    select: { state.select($0) }
+        Group {
+            if let kind = state.kind {
+                content(
+                    TaggedTextSuggestionContext(
+                        kind: kind,
+                        query: state.query,
+                        matches: state.matches,
+                        highlightedIndex: state.highlightedIndex,
+                        emptyText: emptyText,
+                        select: { state.select($0) }
+                    )
                 )
-            )
+            }
         }
+        .environment(\.layoutDirection, layoutDirection)
     }
 }
 
 @MainActor
 @Observable
 final class TokenSuggestionState {
-    var kind: TokenKind?
+    var kind: TaggedTextKind?
     var query = ""
     var highlightedIndex = 0
-    var matches: [TextToken] = []
-    var onSelect: ((TextToken) -> Void)?
+    var matches: [TaggedTextToken] = []
+    var onSelect: ((TaggedTextToken) -> Void)?
 
-    func update(kind: TokenKind, query: String, matches: [TextToken]) {
+    func update(kind: TaggedTextKind, query: String, matches: [TaggedTextToken]) {
         if self.kind != kind || self.query != query {
             highlightedIndex = 0
         }
@@ -136,7 +140,7 @@ final class TokenSuggestionState {
         return true
     }
 
-    func select(_ match: TextToken) {
+    func select(_ match: TaggedTextToken) {
         onSelect?(match)
     }
 }

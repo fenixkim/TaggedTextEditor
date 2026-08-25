@@ -1,10 +1,39 @@
+import CoreTransferable
 import Foundation
+import UniformTypeIdentifiers
+
+/// Localized copy that ships with the editor. Host apps can pass their own
+/// `LocalizedStringResource` when they want different wording.
+public enum TaggedTextStrings {
+    public static let people = LocalizedStringResource("People", bundle: .taggedText)
+    public static let topics = LocalizedStringResource("Topics", bundle: .taggedText)
+    public static let noMatches = LocalizedStringResource("No Matches", bundle: .taggedText)
+    public static let showDetails = LocalizedStringResource("Show Details", bundle: .taggedText)
+    public static let textEditor = LocalizedStringResource("Text Editor", bundle: .taggedText)
+}
+
+extension Bundle {
+    /// Package catalog when built via SPM; app catalog when sources are compiled in.
+    static var taggedText: Bundle {
+        #if SWIFT_PACKAGE
+        .module
+        #else
+        .main
+        #endif
+    }
+}
+
+extension LocalizedStringResource.BundleDescription {
+    static var taggedText: Self {
+        .atURL(Bundle.taggedText.bundleURL)
+    }
+}
 
 /// A trigger that starts a token, such as `@` or `#`.
 ///
 /// Visual tint lives in `TaggedTextStyle`, not on the model, so documents
 /// compare by identity and content rather than by presentation.
-public struct TokenKind: Identifiable, Hashable, Sendable, Codable {
+public struct TaggedTextKind: Identifiable, Hashable, Sendable, Codable {
     public var id: String
     public var trigger: Character
     public var systemImage: String
@@ -33,12 +62,12 @@ public struct TokenKind: Identifiable, Hashable, Sendable, Codable {
         self.menuTitle = menuTitle
     }
 
-    public static func mention(menuTitle: String = String(localized: "People")) -> TokenKind {
-        TokenKind(id: "mention", trigger: "@", systemImage: "at", menuTitle: menuTitle)
+    public static func mention(menuTitle: LocalizedStringResource = TaggedTextStrings.people) -> TaggedTextKind {
+        TaggedTextKind(id: "mention", trigger: "@", systemImage: "at", menuTitle: String(localized: menuTitle))
     }
 
-    public static func hashtag(menuTitle: String = String(localized: "Topics")) -> TokenKind {
-        TokenKind(id: "hashtag", trigger: "#", systemImage: "number", menuTitle: menuTitle)
+    public static func hashtag(menuTitle: LocalizedStringResource = TaggedTextStrings.topics) -> TaggedTextKind {
+        TaggedTextKind(id: "hashtag", trigger: "#", systemImage: "number", menuTitle: String(localized: menuTitle))
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -71,10 +100,10 @@ public struct TokenKind: Identifiable, Hashable, Sendable, Codable {
 }
 
 /// A resolved token that can live inside the editor.
-public struct TextToken: Identifiable, Hashable, Sendable, Codable {
+public struct TaggedTextToken: Identifiable, Hashable, Sendable, Codable {
     /// Stable identity. Two people can share the same handle (`value`) if their `id` differs.
     public var id: String
-    public var kind: TokenKind
+    public var kind: TaggedTextKind
     /// Visible handle, such as `alice.rivera`. Need not be unique.
     public var value: String
     public var title: String
@@ -85,7 +114,7 @@ public struct TextToken: Identifiable, Hashable, Sendable, Codable {
 
     public init(
         id: String? = nil,
-        kind: TokenKind,
+        kind: TaggedTextKind,
         value: String,
         title: String,
         subtitle: String = "",
@@ -100,10 +129,24 @@ public struct TextToken: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-/// Supplies suggestions for a trigger and query. The host app owns the data.
-/// An empty query should return the full catalog so paste can restore chips.
-public protocol TokenProviding: Sendable {
-    func suggestions(kind: TokenKind, query: String) -> [TextToken]
+/// Supplies tokens for a trigger. The host app owns the data.
+///
+/// `catalog` is the source of truth for paste and Space-to-chip matching.
+/// `suggestions` feeds the typing popover and is cancelled when the query changes.
+public protocol TaggedTextProviding: Sendable {
+    func catalog(kind: TaggedTextKind) -> [TaggedTextToken]
+    func suggestions(kind: TaggedTextKind, query: String) async -> [TaggedTextToken]
+}
+
+public extension TaggedTextProviding {
+    func suggestions(kind: TaggedTextKind, query: String) async -> [TaggedTextToken] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pool = catalog(kind: kind)
+        guard !needle.isEmpty else { return pool }
+        return pool.filter {
+            $0.value.localizedStandardContains(needle) || $0.title.localizedStandardContains(needle)
+        }
+    }
 }
 
 enum TokenResolver {
@@ -116,7 +159,7 @@ enum TokenResolver {
         return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 
-    static func match(_ query: String, in tokens: [TextToken], strict: Bool) -> TextToken? {
+    static func match(_ query: String, in tokens: [TaggedTextToken], strict: Bool) -> TaggedTextToken? {
         let needle = normalizedQuery(query)
         guard !needle.isEmpty else { return nil }
 
@@ -139,35 +182,33 @@ enum TokenResolver {
     }
 
     static func resolve(
-        kind: TokenKind,
+        kind: TaggedTextKind,
         query: String,
-        provider: any TokenProviding,
+        provider: any TaggedTextProviding,
         strict: Bool
-    ) -> TextToken? {
-        let needle = normalizedQuery(query)
-        let pool = provider.suggestions(kind: kind, query: "")
-        if let token = match(query, in: pool, strict: strict) { return token }
-        return match(query, in: provider.suggestions(kind: kind, query: needle), strict: strict)
+    ) -> TaggedTextToken? {
+        let pool = provider.catalog(kind: kind)
+        return match(query, in: pool, strict: strict)
     }
 
     static func token(
         id: String,
-        kinds: [TokenKind],
-        provider: any TokenProviding
-    ) -> TextToken? {
+        kinds: [TaggedTextKind],
+        provider: any TaggedTextProviding
+    ) -> TaggedTextToken? {
         for kind in kinds {
-            if let token = provider.suggestions(kind: kind, query: "").first(where: { $0.id == id }) {
+            if let token = provider.catalog(kind: kind).first(where: { $0.id == id }) {
                 return token
             }
         }
         return nil
     }
 
-    private static func unique(_ tokens: [TextToken]) -> TextToken? {
+    private static func unique(_ tokens: [TaggedTextToken]) -> TaggedTextToken? {
         tokens.count == 1 ? tokens[0] : nil
     }
 
-    private static func matchesLoosely(_ token: TextToken, needle: String) -> Bool {
+    private static func matchesLoosely(_ token: TaggedTextToken, needle: String) -> Bool {
         if token.value.localizedStandardContains(needle) { return true }
         if token.title.localizedStandardContains(needle) { return true }
 
@@ -183,21 +224,21 @@ enum TokenResolver {
 }
 
 /// Snapshot passed to a custom suggestion popover.
-public struct TokenSuggestionContext {
-    public var kind: TokenKind
+public struct TaggedTextSuggestionContext {
+    public var kind: TaggedTextKind
     public var query: String
-    public var matches: [TextToken]
+    public var matches: [TaggedTextToken]
     public var highlightedIndex: Int
-    public var emptyText: String
-    public var select: (TextToken) -> Void
+    public var emptyText: LocalizedStringResource
+    public var select: (TaggedTextToken) -> Void
 
     public init(
-        kind: TokenKind,
+        kind: TaggedTextKind,
         query: String,
-        matches: [TextToken],
+        matches: [TaggedTextToken],
         highlightedIndex: Int,
-        emptyText: String,
-        select: @escaping (TextToken) -> Void
+        emptyText: LocalizedStringResource,
+        select: @escaping (TaggedTextToken) -> Void
     ) {
         self.kind = kind
         self.query = query
@@ -208,11 +249,16 @@ public struct TokenSuggestionContext {
     }
 }
 
+public extension UTType {
+    /// JSON of `TaggedTextDocument` for SwiftUI drag, drop, and Share.
+    static let taggedText = UTType(exportedAs: "com.taggedtext.taggedtext", conformingTo: .json)
+}
+
 /// Portable representation of editor contents: plain runs plus tokens.
-public struct TaggedTextDocument: Equatable, Sendable, Codable {
+public struct TaggedTextDocument: Equatable, Sendable, Codable, Transferable {
     public enum Run: Equatable, Sendable, Codable {
         case text(String)
-        case token(TextToken)
+        case token(TaggedTextToken)
     }
 
     public var runs: [Run]
@@ -221,7 +267,7 @@ public struct TaggedTextDocument: Equatable, Sendable, Codable {
         self.runs = runs
     }
 
-    public var tokens: [TextToken] {
+    public var tokens: [TaggedTextToken] {
         runs.compactMap { run in
             if case .token(let token) = run { return token }
             return nil
@@ -238,10 +284,17 @@ public struct TaggedTextDocument: Equatable, Sendable, Codable {
             }
         }.joined()
     }
+
+    public static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .taggedText)
+        ProxyRepresentation(exporting: \.plainText) { plainText in
+            TaggedTextDocument(runs: [.text(plainText)])
+        }
+    }
 }
 
 struct TokenDraft: Equatable {
-    let kind: TokenKind
+    let kind: TaggedTextKind
     let query: String
     let range: NSRange
 }

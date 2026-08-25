@@ -5,7 +5,7 @@ let package = Package(
     name: "TaggedTextEditor",
     defaultLocalization: "en",
     platforms: [
-        .macOS(.v14)
+        .macOS("26.0")
     ],
     products: [
         .library(name: "TaggedTextEditor", targets: ["TaggedTextEditor"])
@@ -14,6 +14,12 @@ let package = Package(
         .target(
             name: "TaggedTextEditor",
             path: "TaggedText/Sources/TaggedTextEditor",
+            exclude: [
+                "Localizable.xcstrings"
+            ],
+            resources: [
+                .process("Resources")
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
